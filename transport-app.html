@@ -859,6 +859,12 @@
       <select id="fTruck"></select>
     </div>
 
+    <!-- CIJENA (samo Glavni) -->
+    <div class="form-row" id="priceRow">
+      <label class="form-label">Ukupna cijena (€)</label>
+      <input type="number" id="fPrice" inputmode="decimal" step="0.01" placeholder="npr. 450.00">
+    </div>
+
     <!-- KONTROLA (samo Glavni) -->
     <div class="form-row" id="naplacenRow">
       <label class="form-label">Kontrola</label>
@@ -1030,7 +1036,7 @@ const PALETTE = [
 ];
 
 // ─── GOOGLE SHEETS BACKEND ───
-const API_URL = 'https://script.google.com/macros/s/AKfycbzowfsD51VH4FJ8NVBb2RBsctsUd0R3vCCGm_hGWZyVWfIrf-1WJiRPSSC3ejqcMuJQ/exec';
+const API_URL = 'https://script.google.com/macros/s/AKfycbzY1jbm4mM26f0OnF6WrN1VfIPaULTxV7brpZjQvbKSwls5F57iLIBzfvnrZ1Y8HTpD/exec';
 
 async function api(action, body = {}, timeoutMs) {
   const url = `${API_URL}?action=${action}`;
@@ -1272,10 +1278,18 @@ function sortBy(key) {
   renderTable();
 }
 
+function fmtEur(v) {
+  const n = parseFloat(v);
+  if (!n && n !== 0) return '–';
+  if (!v && v !== 0) return '–';
+  return n.toLocaleString('hr-HR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+}
+
 function sortValue(t, key) {
   switch (key) {
     case 'datetime': return toDateInput(t.datetime) || '';
     case 'cars': return parseInt(t.cars) || 0;
+    case 'price': return parseFloat(t.price) || 0;
     case 'povratOpis': return t.povrat === 'da' ? (parseInt(t.povratOpis) || 0) : -1;
     case 'truck': {
       const tr = trucks.find(x => x.id === t.truckId);
@@ -1360,6 +1374,8 @@ function renderObracunSummary(data) {
   const nepregledano = data.filter(t => (t.naplacen || 'ne') === 'ne');
   const auta = data.reduce((s, t) => s + (parseInt(t.cars) || 0), 0);
   const povrat = data.filter(t => t.povrat === 'da').reduce((s, t) => s + (parseInt(t.povratOpis) || 0), 0);
+  const iznos = data.reduce((s, t) => s + (parseFloat(t.price) || 0), 0);
+  const bezCijene = data.filter(t => !t.price).length;
   el.innerHTML = `
     <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;">
       <span>Prijevoza: <strong style="color:var(--text)">${data.length}</strong></span>
@@ -1368,6 +1384,10 @@ function renderObracunSummary(data) {
       <span>✓ Ispravno: <strong style="color:var(--green)">${ok.length}</strong></span>
       <span>✗ Sporno: <strong style="color:var(--red)">${problem.length}</strong></span>
       <span>– Nepregledano: <strong style="color:var(--text)">${nepregledano.length}</strong></span>
+    </div>
+    <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);display:flex;gap:18px;flex-wrap:wrap;align-items:center;">
+      <span style="font-size:14px">Ukupan iznos: <strong style="color:var(--green);font-family:JetBrains Mono,monospace">${fmtEur(iznos)}</strong></span>
+      ${bezCijene ? `<span style="color:var(--yellow)">⚠️ Bez cijene: <strong>${bezCijene}</strong></span>` : ''}
     </div>`;
 }
 
@@ -1456,6 +1476,7 @@ function renderTable() {
     ${th('Vozač', 'driver')}
     ${isMain ? th('Kamion', 'truck') : ''}
     ${th('Povrat', 'povratOpis', 'center')}
+    ${isMain ? th('Cijena', 'price', 'right') : ''}
     ${isMain ? th('Kontrola', 'naplacen') : ''}
     <th></th>
   </tr>`;
@@ -1499,6 +1520,7 @@ function renderTable() {
       <td>${t.driver||'–'}</td>
       ${isMain ? `<td><span class="badge-truck" style="background:${p.bg};color:${p.color}">${truckName}</span></td>` : ''}
       <td style="text-align:center">${t.povrat === 'da' ? `<span style="color:var(--yellow);font-weight:700">${t.povratOpis || 1}</span>` : '<span style="color:var(--text2)">–</span>'}</td>
+      ${isMain ? `<td class="mono" style="text-align:right;font-weight:700;color:${t.price ? 'var(--green)' : 'var(--text2)'}">${fmtEur(t.price)}</td>` : ''}
       ${isMain ? `<td>
         <button onclick="toggleNaplacen(${origIdx})" class="naplacen-btn ${stClass}" title="Klikni za promjenu">
           ${stLabel}
@@ -2000,6 +2022,7 @@ async function openTransportModal(idx = null) {
     setCarPicker(t.cars || '0');
     setPovrat(t.povrat === 'da', t.povratOpis || '1');
     setNaplacen(t.naplacen || 'ne');
+    document.getElementById('fPrice').value = t.price || '';
   } else {
     document.getElementById('fDatetime').value = new Date().toISOString().split('T')[0];
     buildLocationSelects('', '');
@@ -2009,12 +2032,14 @@ async function openTransportModal(idx = null) {
     setCarPicker('0');
     setPovrat(false, '1');
     setNaplacen('ne');
+    document.getElementById('fPrice').value = '';
     prefillDriver();
   }
 
-  // Lock truck for drivers, hide naplacen
+  // Lock truck for drivers, hide naplacen i cijenu
   sel.disabled = currentUser !== 'main';
   document.getElementById('naplacenRow').style.display = currentUser === 'main' ? '' : 'none';
+  document.getElementById('priceRow').style.display = currentUser === 'main' ? '' : 'none';
 
   document.getElementById('scanStatus').className = 'scan-status';
   document.getElementById('scanInputImg').value = '';
@@ -2261,10 +2286,13 @@ async function saveTransport() {
     ptl: document.getElementById('fPtl').value.trim(),
     cars: document.getElementById('fCars').value,
     truckId: document.getElementById('fTruck').value,
-    // Kontrolu smije mijenjati samo Glavni; vozaču se zatečena oznaka čuva
+    // Kontrolu i cijenu smije mijenjati samo Glavni; vozaču se zatečene vrijednosti čuvaju
     naplacen: currentUser === 'main'
       ? document.getElementById('fNaplacen').value
       : (prev ? (prev.naplacen || 'ne') : 'ne'),
+    price: currentUser === 'main'
+      ? document.getElementById('fPrice').value.trim()
+      : (prev ? (prev.price || '') : ''),
     driver: document.getElementById('fDriver').value.trim(),
     povrat: document.getElementById('povratDa').classList.contains('active') ? 'da' : 'ne',
     povratOpis: document.getElementById('fPovratCars').value,
@@ -2607,13 +2635,15 @@ function renderReport() {
       const auta = tt.reduce((s, t) => s + (parseInt(t.cars)||0), 0);
       const povrat = tt.filter(t => t.povrat === 'da').reduce((s, t) => s + (parseInt(t.povratOpis)||0), 0);
       const naplaceno = tt.filter(t => t.naplacen === 'da').length;
+      const iznos = tt.reduce((s, t) => s + (parseFloat(t.price)||0), 0);
       const p = PALETTE[(truck.paletteIdx||0) % PALETTE.length];
-      return `<div style="display:grid;grid-template-columns:1fr repeat(4,auto);gap:8px 16px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border);">
+      return `<div style="display:grid;grid-template-columns:1fr repeat(5,auto);gap:8px 16px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border);">
         <div style="font-weight:600;color:${p.color}">${truck.name}${truck.driver ? ' · <span style="color:var(--text2);font-weight:400">' + truck.driver + '</span>' : ''}</div>
         <div style="text-align:center"><div style="font-size:10px;color:var(--text2);margin-bottom:2px">PRIJEVOZI</div><div style="font-weight:700;font-family:JetBrains Mono,monospace">${tt.length}</div></div>
         <div style="text-align:center"><div style="font-size:10px;color:var(--text2);margin-bottom:2px">AUTA</div><div style="font-weight:700;font-family:JetBrains Mono,monospace;color:var(--accent)">${auta}</div></div>
         <div style="text-align:center"><div style="font-size:10px;color:var(--text2);margin-bottom:2px">POVRAT</div><div style="font-weight:700;font-family:JetBrains Mono,monospace;color:var(--yellow)">${povrat || '–'}</div></div>
         <div style="text-align:center"><div style="font-size:10px;color:var(--text2);margin-bottom:2px">NAPLAĆENO</div><div style="font-weight:700;font-family:JetBrains Mono,monospace;color:var(--green)">${naplaceno}/${tt.length}</div></div>
+        <div style="text-align:right"><div style="font-size:10px;color:var(--text2);margin-bottom:2px">IZNOS</div><div style="font-weight:700;font-family:JetBrains Mono,monospace;color:var(--green)">${fmtEur(iznos)}</div></div>
       </div>`;
     }).filter(Boolean).join('');
 
@@ -2623,40 +2653,44 @@ function renderReport() {
     const totAuta = monthTrans.reduce((s,t) => s+(parseInt(t.cars)||0), 0);
     const totPovrat = monthTrans.filter(t=>t.povrat==='da').reduce((s,t) => s+(parseInt(t.povratOpis)||0), 0);
     const totNapl = monthTrans.filter(t=>t.naplacen==='da').length;
+    const totIznos = monthTrans.reduce((s2,t) => s2+(parseFloat(t.price)||0), 0);
 
     // Razrada po odredištima
     const perDest = {};
     monthTrans.forEach(t => {
       const key = t.to || '(bez odredišta)';
-      if (!perDest[key]) perDest[key] = { voznji: 0, auta: 0, povrat: 0 };
+      if (!perDest[key]) perDest[key] = { voznji: 0, auta: 0, povrat: 0, iznos: 0 };
       perDest[key].voznji += 1;
       perDest[key].auta += parseInt(t.cars) || 0;
+      perDest[key].iznos += parseFloat(t.price) || 0;
       if (t.povrat === 'da') perDest[key].povrat += parseInt(t.povratOpis) || 0;
     });
     const destRows = Object.entries(perDest)
       .sort((a, b) => b[1].auta - a[1].auta)
       .map(([naziv, v]) => `
-        <div style="display:grid;grid-template-columns:1fr repeat(3,auto);gap:6px 16px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)">
+        <div style="display:grid;grid-template-columns:1fr repeat(4,auto);gap:6px 16px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)">
           <div style="font-size:13px">${naziv}</div>
           <div style="text-align:center;font-family:JetBrains Mono,monospace;font-size:12px">${v.voznji}</div>
           <div style="text-align:center;font-family:JetBrains Mono,monospace;font-weight:700;color:var(--accent)">${v.auta}</div>
           <div style="text-align:center;font-family:JetBrains Mono,monospace;color:var(--yellow)">${v.povrat || '–'}</div>
+          <div style="text-align:right;font-family:JetBrains Mono,monospace;color:var(--green)">${fmtEur(v.iznos)}</div>
         </div>`).join('');
 
     return `<div style="margin-bottom:16px;background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:16px;">
       <div style="font-weight:700;font-size:14px;margin-bottom:12px;color:var(--text)">${MONTHS_HR[mi]} ${curYear}</div>
       ${truckRows}
-      <div style="display:grid;grid-template-columns:1fr repeat(4,auto);gap:8px 16px;align-items:center;padding:10px 0 0 0;margin-top:6px;">
+      <div style="display:grid;grid-template-columns:1fr repeat(5,auto);gap:8px 16px;align-items:center;padding:10px 0 0 0;margin-top:6px;">
         <div style="font-size:11px;color:var(--text2);font-weight:600;text-transform:uppercase">UKUPNO</div>
         <div style="text-align:center;font-weight:700;font-family:JetBrains Mono,monospace">${monthTrans.length}</div>
         <div style="text-align:center;font-weight:700;font-family:JetBrains Mono,monospace;color:var(--accent)">${totAuta}</div>
         <div style="text-align:center;font-weight:700;font-family:JetBrains Mono,monospace;color:var(--yellow)">${totPovrat||'–'}</div>
         <div style="text-align:center;font-weight:700;font-family:JetBrains Mono,monospace;color:var(--green)">${totNapl}/${monthTrans.length}</div>
+        <div style="text-align:right;font-weight:700;font-family:JetBrains Mono,monospace;color:var(--green)">${fmtEur(totIznos)}</div>
       </div>
 
       <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
-        <div style="display:grid;grid-template-columns:1fr repeat(3,auto);gap:6px 16px;font-size:10px;color:var(--text2);text-transform:uppercase;letter-spacing:0.6px;font-weight:600;padding-bottom:6px">
-          <div>Odredište</div><div style="text-align:center">Vožnji</div><div style="text-align:center">Auta</div><div style="text-align:center">Povrat</div>
+        <div style="display:grid;grid-template-columns:1fr repeat(4,auto);gap:6px 16px;font-size:10px;color:var(--text2);text-transform:uppercase;letter-spacing:0.6px;font-weight:600;padding-bottom:6px">
+          <div>Odredište</div><div style="text-align:center">Vožnji</div><div style="text-align:center">Auta</div><div style="text-align:center">Povrat</div><div style="text-align:right">Iznos</div>
         </div>
         ${destRows}
       </div>
@@ -2679,7 +2713,7 @@ async function loadOlderReport() {
 
 function exportReportCSV() {
   const year = document.getElementById('reportYear').value;
-  const rows = [['Mjesec','Razina','Naziv','Vozač','Prijevozi','Auta','Povrat auta','Naplaćeno']];
+  const rows = [['Mjesec','Razina','Naziv','Vozač','Prijevozi','Auta','Povrat auta','Naplaćeno','Iznos EUR']];
   MONTHS_HR.forEach((mName, mi) => {
     const monthTrans = transports.filter(t => {
       const d = toDateInput(t.datetime);
@@ -2696,22 +2730,24 @@ function exportReportCSV() {
       const auta = tt.reduce((s,t) => s+(parseInt(t.cars)||0), 0);
       const povrat = tt.filter(t=>t.povrat==='da').reduce((s,t) => s+(parseInt(t.povratOpis)||0), 0);
       const napl = tt.filter(t=>t.naplacen==='da').length;
-      rows.push([mName + ' ' + year, 'Kamion', truck.name, truck.driver||'', tt.length, auta, povrat, napl + '/' + tt.length]);
+      const iznos = tt.reduce((s2,t) => s2+(parseFloat(t.price)||0), 0);
+      rows.push([mName + ' ' + year, 'Kamion', truck.name, truck.driver||'', tt.length, auta, povrat, napl + '/' + tt.length, iznos.toFixed(2)]);
     });
 
     // Po odredištu
     const perDest = {};
     monthTrans.forEach(t => {
       const key = t.to || '(bez odredišta)';
-      if (!perDest[key]) perDest[key] = { voznji: 0, auta: 0, povrat: 0 };
+      if (!perDest[key]) perDest[key] = { voznji: 0, auta: 0, povrat: 0, iznos: 0 };
       perDest[key].voznji += 1;
       perDest[key].auta += parseInt(t.cars) || 0;
+      perDest[key].iznos += parseFloat(t.price) || 0;
       if (t.povrat === 'da') perDest[key].povrat += parseInt(t.povratOpis) || 0;
     });
     Object.entries(perDest)
       .sort((a,b) => b[1].auta - a[1].auta)
       .forEach(([naziv, v]) => {
-        rows.push([mName + ' ' + year, 'Odredište', naziv, '', v.voznji, v.auta, v.povrat, '']);
+        rows.push([mName + ' ' + year, 'Odredište', naziv, '', v.voznji, v.auta, v.povrat, '', v.iznos.toFixed(2)]);
       });
   });
   const csv = rows.map(r => r.map(c => `"${String(c||'').replace(/"/g,'""')}"`).join(',')).join('\n');
@@ -2761,7 +2797,10 @@ function fmt(dt) {
 
 function exportCSV() {
   const data = getFiltered();
-  const rows = [['Datum','Polazište','Odredište','PTL','Auta','Vozač','Kamion','Povrat','Kontrola','Napomena','Dokument']];
+  const jeGlavni = currentUser === 'main';
+  const rows = [['Datum','Polazište','Odredište','PTL','Auta','Vozač','Kamion','Povrat','Kontrola']
+    .concat(jeGlavni ? ['Cijena'] : [])
+    .concat(['Napomena','Dokument'])];
   data.forEach(t => {
     const truck = trucks.find(tr => tr.id === t.truckId);
     const st = t.naplacen === 'da' ? 'Ispravan' : t.naplacen === 'problem' ? 'Sporno' : 'Nepregledano';
@@ -2769,8 +2808,9 @@ function exportCSV() {
       fmt(t.datetime), t.from, t.to, t.ptl||'', t.cars||'', t.driver,
       truck ? truck.name : t.truckId,
       t.povrat==='da' ? 'Da (' + (t.povratOpis||1) + ')' : 'Ne',
-      st, t.note||'', t.docUrl||''
-    ]);
+      st
+    ].concat(jeGlavni ? [t.price||''] : [])
+     .concat([t.note||'', t.docUrl||'']));
   });
   const csv = rows.map(r => r.map(c => `"${String(c||'').replace(/"/g,'""')}"`).join(',')).join('\n');
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -2782,24 +2822,26 @@ function exportCSV() {
 
 function exportPDF() {
   const data = getFiltered();
+  const jeGlavni = currentUser === 'main';
   const rows = data.map(t => {
     const truck = trucks.find(tr => tr.id === t.truckId);
     const st = t.naplacen === 'da' ? 'Ispravan' : t.naplacen === 'problem' ? 'SPORNO' : '–';
-    return `<tr><td>${fmt(t.datetime)}</td><td>${t.ptl||'–'}</td><td>${t.from||''} → ${t.to||''}</td><td style="text-align:center">${t.cars||'0'}</td><td>${t.povrat==='da' ? 'Da ('+(t.povratOpis||1)+')' : 'Ne'}</td><td>${t.driver||'–'}</td><td>${truck ? truck.name : ''}</td><td>${st}</td></tr>`;
+    return `<tr><td>${fmt(t.datetime)}</td><td>${t.ptl||'–'}</td><td>${t.from||''} → ${t.to||''}</td><td style="text-align:center">${t.cars||'0'}</td><td>${t.povrat==='da' ? 'Da ('+(t.povratOpis||1)+')' : 'Ne'}</td><td>${t.driver||'–'}</td><td>${truck ? truck.name : ''}</td><td>${st}</td>${jeGlavni ? `<td style="text-align:right">${t.price ? fmtEur(t.price) : '–'}</td>` : ''}</tr>`;
   }).join('');
   const dFrom = document.getElementById('filterDateFrom').value;
   const dTo = document.getElementById('filterDateTo').value;
   const razdoblje = (dFrom || dTo) ? `Razdoblje: ${dFrom ? fmt(dFrom) : '...'} – ${dTo ? fmt(dTo) : '...'}` : '';
   const ukAuta = data.reduce((s,t) => s + (parseInt(t.cars)||0), 0);
   const ukPovrat = data.filter(t=>t.povrat==='da').reduce((s,t) => s + (parseInt(t.povratOpis)||0), 0);
+  const ukIznos = data.reduce((s,t) => s + (parseFloat(t.price)||0), 0);
   const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Prijevozi</title>
     <style>body{font-family:Arial,sans-serif;font-size:12px;padding:20px}h2{margin-bottom:8px}
     table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:6px 8px;text-align:left}
     th{background:#f0f0f0;font-weight:600}tr:nth-child(even){background:#f9f9f9}</style>
     </head><body><h2>TransportPro – Prijevozi</h2>
     <p style="margin-bottom:4px;color:#666">${razdoblje}</p>
-    <p style="margin-bottom:12px;color:#666">Prijevoza: ${data.length} · Auta: ${ukAuta} · Povrat: ${ukPovrat} · Izvezeno: ${new Date().toLocaleDateString('hr-HR')}</p>
-    <table><thead><tr><th>Datum</th><th>PTL</th><th>Ruta</th><th>Auta</th><th>Povrat</th><th>Vozač</th><th>Kamion</th><th>Kontrola</th></tr></thead>
+    <p style="margin-bottom:12px;color:#666">Prijevoza: ${data.length} · Auta: ${ukAuta} · Povrat: ${ukPovrat}${jeGlavni ? ' · Ukupan iznos: ' + fmtEur(ukIznos) : ''} · Izvezeno: ${new Date().toLocaleDateString('hr-HR')}</p>
+    <table><thead><tr><th>Datum</th><th>PTL</th><th>Ruta</th><th>Auta</th><th>Povrat</th><th>Vozač</th><th>Kamion</th><th>Kontrola</th>${jeGlavni ? '<th>Cijena</th>' : ''}</tr></thead>
     <tbody>${rows}</tbody></table></body></html>`;
   const w = window.open('', '_blank');
   w.document.write(html);
