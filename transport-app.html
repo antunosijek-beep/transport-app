@@ -356,6 +356,15 @@
   tr:last-child td { border-bottom: none; }
   tr:hover td { background: rgba(255,255,255,0.018); }
 
+  /* KONTROLA – isticanje redaka */
+  tr.row-ok td { background: rgba(52,211,153,0.16); }
+  tr.row-ok:hover td { background: rgba(52,211,153,0.24); }
+  tr.row-ok td:first-child { box-shadow: inset 4px 0 0 var(--green); }
+
+  tr.row-problem td { background: rgba(248,113,113,0.18); }
+  tr.row-problem:hover td { background: rgba(248,113,113,0.26); }
+  tr.row-problem td:first-child { box-shadow: inset 4px 0 0 var(--red); }
+
   .mono { font-family: 'JetBrains Mono', monospace; font-size: 12px; }
 
   .badge-truck {
@@ -602,12 +611,12 @@
     transition: all 0.15s;
     white-space: nowrap;
   }
-  .naplacen-da { background: rgba(52,211,153,0.15); color: var(--green); }
-  .naplacen-da:hover { background: rgba(52,211,153,0.28); }
+  .naplacen-da { background: rgba(52,211,153,0.28); color: var(--green); border: 1px solid rgba(52,211,153,0.5); }
+  .naplacen-da:hover { background: rgba(52,211,153,0.4); }
   .naplacen-ne { background: var(--surface2); color: var(--text2); border: 1px solid var(--border); }
   .naplacen-ne:hover { border-color: var(--green); color: var(--green); }
-  .naplacen-problem { background: rgba(248,113,113,0.18); color: var(--red); }
-  .naplacen-problem:hover { background: rgba(248,113,113,0.3); }
+  .naplacen-problem { background: rgba(248,113,113,0.3); color: #ffb4b4; border: 1px solid rgba(248,113,113,0.55); }
+  .naplacen-problem:hover { background: rgba(248,113,113,0.42); }
 </style>
 </head>
 <body>
@@ -1508,11 +1517,11 @@ function renderTable() {
     const st = t.naplacen || 'ne';
     const stLabel = st === 'da' ? '✓ Ispravan' : st === 'problem' ? '✗ Sporno' : '– Nije';
     const stClass = st === 'da' ? 'naplacen-da' : st === 'problem' ? 'naplacen-problem' : 'naplacen-ne';
-    const rowBg = st === 'problem' ? 'background:rgba(248,113,113,0.07)' : st === 'da' ? 'background:rgba(52,211,153,0.05)' : '';
+    const rowClass = isMain ? (st === 'problem' ? 'row-problem' : st === 'da' ? 'row-ok' : '') : '';
     // Pregledane prijevoze vozač više ne može mijenjati
     const locked = !isMain && st !== 'ne';
 
-    return `<tr style="${isMain ? rowBg : ''}">
+    return `<tr class="${rowClass}">
       <td class="mono" style="white-space:nowrap">${fmt(t.datetime)}</td>
       <td class="mono">${t.ptl||'–'}</td>
       <td><strong>${t.from||''}</strong><span class="route-arrow">→</span><strong>${t.to||''}</strong></td>
