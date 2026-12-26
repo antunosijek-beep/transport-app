@@ -1049,8 +1049,8 @@
       <button class="btn btn-secondary btn-sm" onclick="closeDocPreview()">✕ Zatvori</button>
     </div>
   </div>
-  <div style="flex:1;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:16px;">
-    <img id="docPreviewImg" src="" style="max-width:100%;border-radius:8px;touch-action:pinch-zoom;" alt="Dokument">
+  <div style="flex:1;overflow:auto;display:flex;align-items:flex-start;padding:16px;">
+    <img id="docPreviewImg" onclick="toggleDocZoom()" title="Klikni za povećanje" style="max-width:100%;margin:0 auto;flex-shrink:0;border-radius:8px;cursor:zoom-in;" alt="Dokument">
   </div>
 </div>
 
@@ -1069,7 +1069,7 @@ const PALETTE = [
 const API_URL = 'https://script.google.com/macros/s/AKfycbzY1jbm4mM26f0OnF6WrN1VfIPaULTxV7brpZjQvbKSwls5F57iLIBzfvnrZ1Y8HTpD/exec';
 
 async function api(action, body = {}, timeoutMs) {
-  const ms = timeoutMs || (action === 'uploadDoc' ? 60000 : 25000);
+  const ms = timeoutMs || (action === 'uploadDoc' || action === 'getDoc' ? 60000 : 25000);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
   try {
@@ -1330,6 +1330,7 @@ function logout(message) {
   loadAll = false;
   ['tbody','reportContent','truckManageList'].forEach(id => { document.getElementById(id).innerHTML = ''; });
   document.querySelectorAll('.modal-overlay').forEach(m => m.classList.remove('open'));
+  closeDocPreview();
   document.getElementById('appScreen').style.display = 'none';
   document.getElementById('loginScreen').style.display = 'flex';
   buildLogin(message);
@@ -2255,7 +2256,7 @@ async function handleScan(event, type) {
   try {
     // Smanji i komprimiraj sliku (fotografije s mobitela su prevelike za slanje)
     statusText.textContent = 'Priprema slike...';
-    const base64Full = await compressImage(file, 1600, 0.75);
+    const base64Full = await compressImage(file, 2400, 0.8);
     const base64 = base64Full.split(',')[1];
     const mediaType = 'image/jpeg';
 
@@ -2336,25 +2337,54 @@ Vrati SAMO JSON.` }
 function previewDoc(i) {
   const d = docs[i];
   if (!d) { alert('Nema dokumenta za pregled.'); return; }
-  // Slike učitane u ovoj sesiji prikaži u aplikaciji, ostale otvori na Driveu
-  if (d.dataUrl) {
-    document.getElementById('docPreviewImg').src = d.dataUrl;
-    document.getElementById('docPreviewModal').style.display = 'flex';
-  } else {
-    window.open(d.url, '_blank');
+  // Slike učitane u ovoj sesiji već su u aplikaciji, ostale se dohvaćaju uz prijavu
+  if (d.dataUrl) showDocPreview(d.dataUrl, 'teretni-list.jpg');
+  else openDoc(d.url);
+}
+
+// Slike na Driveu nisu javne, pa ih aplikacija dohvaća preko skripte
+let previewName = '';
+
+async function openDoc(url) {
+  const requestedBy = session && session.token;
+  showLoading('Otvaranje slike...');
+  try {
+    const res = await api('getDoc', { url });
+    if (!session || session.token !== requestedBy) return;
+    showDocPreview(`data:${res.mimeType};base64,${res.base64}`, res.name);
+  } catch(e) {
+    if (e.code !== 'AUTH') alert('Slika se ne može otvoriti.\n\n' + e.message);
+  } finally {
+    hideLoading();
   }
+}
+
+function showDocPreview(dataUrl, name) {
+  const img = document.getElementById('docPreviewImg');
+  img.style.maxWidth = '100%';
+  img.style.cursor = 'zoom-in';
+  img.src = dataUrl;
+  previewName = name || 'teretni-list.jpg';
+  document.getElementById('docPreviewModal').style.display = 'flex';
+}
+
+function toggleDocZoom() {
+  const img = document.getElementById('docPreviewImg');
+  const zoomed = img.style.maxWidth === 'none';
+  img.style.maxWidth = zoomed ? '100%' : 'none';
+  img.style.cursor = zoomed ? 'zoom-in' : 'zoom-out';
 }
 
 function openDocs(joined) {
   const urls = String(joined).split('|').filter(Boolean);
   if (urls.length === 0) return;
   // Jedan dokument – otvori odmah
-  if (urls.length === 1) { window.open(urls[0], '_blank'); return; }
-  // Više dokumenata – ponudi popis (preglednik blokira više prozora odjednom)
+  if (urls.length === 1) { openDoc(urls[0]); return; }
+  // Više dokumenata – ponudi popis
   const list = document.getElementById('docsChooserList');
   list.innerHTML = urls.map((u, i) => `
     <button class="btn btn-secondary" style="width:100%;justify-content:center;margin-bottom:8px"
-      onclick="window.open('${u}','_blank')">📄 Otvori dokument ${i + 1}</button>`).join('');
+      onclick="openDoc('${u}')">📄 Otvori dokument ${i + 1}</button>`).join('');
   document.getElementById('docsChooserModal').classList.add('open');
 }
 
@@ -2364,19 +2394,14 @@ function closeDocsChooser() {
 
 function closeDocPreview() {
   document.getElementById('docPreviewModal').style.display = 'none';
+  document.getElementById('docPreviewImg').removeAttribute('src');
 }
 
 function downloadDoc() {
-  const d = docs[0];
-  if (!d) return;
-  if (d.dataUrl) {
-    const a = document.createElement('a');
-    a.href = d.dataUrl;
-    a.download = 'teretni-list.jpg';
-    a.click();
-  } else {
-    window.open(d.url, '_blank');
-  }
+  const a = document.createElement('a');
+  a.href = document.getElementById('docPreviewImg').src;
+  a.download = previewName;
+  a.click();
 }
 
 function closeTransportModal() {
