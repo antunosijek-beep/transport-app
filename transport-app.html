@@ -827,7 +827,7 @@
 
       <div class="scan-status" id="scanStatus">
         <div class="spinner" id="scanSpinner"></div>
-        <span id="scanStatusText">AI čita teretni list...</span>
+        <span id="scanStatusText">Učitavanje dokumenta...</span>
       </div>
 
       <div id="docList"></div>
@@ -2245,7 +2245,7 @@ function compressImage(file, maxSide, quality) {
   });
 }
 
-// ─── AI SCAN ───
+// ─── SLIKA TERETNOG LISTA ───
 async function handleScan(event, type) {
   const file = event.target.files[0];
   if (!file) return;
@@ -2256,8 +2256,6 @@ async function handleScan(event, type) {
   status.className = 'scan-status show';
   spinner.style.display = 'block';
   statusText.textContent = 'Učitavanje dokumenta...';
-
-  const isFirstDoc = docs.length === 0;
 
   try {
     // Smanji i komprimiraj sliku (fotografije s mobitela su prevelike za slanje)
@@ -2278,61 +2276,13 @@ async function handleScan(event, type) {
     docs.push({ url: driveRes.url, dataUrl: base64Full });
     renderDocs();
 
-    // AI čita samo prvi dokument (da ne prepiše već unesene podatke)
-    if (!isFirstDoc) {
-      spinner.style.display = 'none';
-      status.className = 'scan-status show success';
-      statusText.textContent = '✓ Dokument dodan';
-      event.target.value = '';
-      return;
-    }
-
-    // AI čita sliku (ako zakaže, slika ostaje spremljena)
-    statusText.textContent = 'AI čita teretni list...';
-    try {
-      const response = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: 'claude-sonnet-4-6',
-          max_tokens: 1000,
-          messages: [{
-            role: 'user',
-            content: [
-              { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64 } },
-              { type: 'text', text: `Ovo je slika prijevoznog teretnog lista. Izvuci podatke i vrati SAMO JSON:
-{
-  "driver": "ime vozača ili prazan string",
-  "datetime": "datum u formatu YYYY-MM-DD ili prazan string",
-  "ptl": "broj teretnog lista ili prazan string"
-}
-Vrati SAMO JSON.` }
-            ]
-          }]
-        })
-      });
-
-      const data = await response.json();
-      const raw = data.content?.map(c => c.text || '').join('') || '';
-      const parsed = JSON.parse(raw.replace(/```json|```/g, '').trim());
-
-      if (parsed.driver) document.getElementById('fDriver').value = parsed.driver;
-      if (parsed.datetime) document.getElementById('fDatetime').value = parsed.datetime;
-      if (parsed.ptl) document.getElementById('fPtl').value = parsed.ptl;
-
-      spinner.style.display = 'none';
-      status.className = 'scan-status show success';
-      statusText.textContent = '✓ Slika spremljena – AI pročitao dokument';
-    } catch (aiErr) {
-      spinner.style.display = 'none';
-      status.className = 'scan-status show success';
-      statusText.textContent = '✓ Slika spremljena – podatke unesi ručno';
-    }
-
+    spinner.style.display = 'none';
+    status.className = 'scan-status show success';
+    statusText.textContent = '✓ Slika spremljena – podatke upiši ručno';
   } catch (err) {
     spinner.style.display = 'none';
     status.className = 'scan-status show error';
-    statusText.textContent = '✗ ' + (err && err.message ? err.message : 'Greška') + ' – unesi podatke ručno';
+    statusText.textContent = '✗ ' + (err && err.message ? err.message : 'Greška') + ' – slika nije spremljena, pokušaj ponovno';
     console.error(err);
   }
 
