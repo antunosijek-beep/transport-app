@@ -617,6 +617,16 @@
   .naplacen-ne:hover { border-color: var(--green); color: var(--green); }
   .naplacen-problem { background: rgba(248,113,113,0.3); color: #ffb4b4; border: 1px solid rgba(248,113,113,0.55); }
   .naplacen-problem:hover { background: rgba(248,113,113,0.42); }
+
+  /* LOZINKA */
+  .password-form { width: 100%; max-width: 340px; }
+  .password-form input {
+    width: 100%; padding: 12px 14px; font-size: 16px; font-family: 'Inter', sans-serif;
+    background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+  }
+  .password-form input:focus { outline: none; border-color: var(--accent); }
+  .password-actions { display: flex; gap: 10px; margin-top: 16px; }
+  .password-actions .btn { flex: 1; justify-content: center; }
 </style>
 </head>
 <body>
@@ -627,7 +637,18 @@
     🚛 Transport<span>Pro</span>
     <small>Odaberi tko si</small>
   </div>
+  <div id="loginMessage" role="status" style="color:var(--yellow);font-size:13px;margin-bottom:14px;display:none"></div>
   <div class="login-grid" id="loginGrid"></div>
+  <form class="password-form" id="passwordForm" style="display:none" onsubmit="submitPassword(event)">
+    <div id="passwordUser" style="font-weight:700;font-size:18px;text-align:center;margin-bottom:14px"></div>
+    <label class="form-label" for="passwordInput">Lozinka</label>
+    <input type="password" id="passwordInput" autocomplete="current-password" required>
+    <div class="form-error" id="passwordError" role="alert"></div>
+    <div class="password-actions">
+      <button type="button" class="btn btn-secondary" onclick="showUserPicker()">Natrag</button>
+      <button type="submit" class="btn btn-primary">Prijavi se</button>
+    </div>
+  </form>
 </div>
 
 <!-- LOADING OVERLAY -->
@@ -649,7 +670,7 @@
         <span id="headerIcon"></span>
         <span class="who-name" id="headerName"></span>
       </div>
-      <button class="btn-logout" onclick="logout()">↩ Promijeni korisnika</button>
+      <button class="btn-logout" onclick="logout()">↩ Odjava</button>
     </div>
   </header>
 
@@ -1048,23 +1069,41 @@ const PALETTE = [
 const API_URL = 'https://script.google.com/macros/s/AKfycbzY1jbm4mM26f0OnF6WrN1VfIPaULTxV7brpZjQvbKSwls5F57iLIBzfvnrZ1Y8HTpD/exec';
 
 async function api(action, body = {}, timeoutMs) {
-  const url = `${API_URL}?action=${action}`;
   const ms = timeoutMs || (action === 'uploadDoc' ? 60000 : 25000);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
   try {
-    const res = await fetch(url, {
+    const res = await fetch(API_URL, {
       method: 'POST',
-      body: JSON.stringify({ action, ...body }),
+      body: JSON.stringify({ action, token: session ? session.token : '', ...body }),
       signal: ctrl.signal,
     });
-    return await res.json();
+    const data = await res.json();
+    if (data && data.error) {
+      if (data.code === 'AUTH' && session) logout('Prijava je istekla. Prijavi se ponovno.');
+      const err = new Error(data.error);
+      err.code = data.code || 'ERROR';
+      throw err;
+    }
+    return data;
   } catch (e) {
     if (e.name === 'AbortError') throw new Error('Isteklo vrijeme čekanja – slaba veza.');
     throw e;
   } finally {
     clearTimeout(timer);
   }
+}
+
+// ─── PRIJAVA ───
+// Na uređaju se čuva samo potpisana propusnica, nikad lozinka
+const SESSION_KEY = 'tp_session';
+let session = null;
+try { session = JSON.parse(localStorage.getItem(SESSION_KEY)); } catch(e) {}
+
+function setSession(value) {
+  session = value;
+  if (value) localStorage.setItem(SESSION_KEY, JSON.stringify(value));
+  else localStorage.removeItem(SESSION_KEY);
 }
 
 // ─── STATE ───
@@ -1159,12 +1198,14 @@ function applyFontSize(size) {
 applyFontSize(parseInt(localStorage.getItem('tp_fontsize') || FONT_DEFAULT));
 
 // ─── LOGIN ───
-async function buildLogin() {
+async function buildLogin(message) {
+  showUserPicker(message);
   showLoading('Učitavanje kamiona...');
   try {
-    await loadTrucks();
+    const res = await api('getLoginList');
+    trucks = (res.trucks || []).map((t, i) => ({ ...t, paletteIdx: parseInt(t.paletteIdx) || i }));
   } catch(e) {
-    alert('Greška pri spajanju na bazu. Provjeri internet vezu.');
+    alert(e.code ? e.message : 'Greška pri spajanju na bazu. Provjeri internet vezu.');
   }
   hideLoading();
 
@@ -1175,7 +1216,7 @@ async function buildLogin() {
   const mainCard = document.createElement('div');
   mainCard.className = 'login-card main-card';
   mainCard.innerHTML = `<div class="login-icon">⭐</div><div class="login-name">Glavni</div><div class="login-role">Pregled svega</div>`;
-  mainCard.onclick = () => login('main');
+  mainCard.onclick = () => askPassword('main', 'Glavni');
   grid.appendChild(mainCard);
 
   // Vozači
@@ -1187,18 +1228,66 @@ async function buildLogin() {
     card.innerHTML = `
       <div class="login-icon">🚛</div>
       <div class="login-name">${truck.name}</div>
-      <div class="login-role">${truck.driver || 'Vozač'}</div>`;
-    card.onclick = () => login(truck.id);
+      <div class="login-role">Vozač</div>`;
+    card.onclick = () => askPassword(truck.id, truck.name);
     grid.appendChild(card);
   });
+}
+
+let pendingUser = null;
+
+function showUserPicker(message) {
+  pendingUser = null;
+  document.getElementById('passwordForm').style.display = 'none';
+  document.getElementById('passwordInput').value = '';
+  document.getElementById('loginGrid').style.display = '';
+  const msg = document.getElementById('loginMessage');
+  msg.textContent = message || '';
+  msg.style.display = message ? '' : 'none';
+}
+
+function askPassword(userId, name) {
+  pendingUser = userId;
+  document.getElementById('loginGrid').style.display = 'none';
+  document.getElementById('loginMessage').style.display = 'none';
+  document.getElementById('passwordUser').textContent = name;
+  document.getElementById('passwordError').style.display = 'none';
+  document.getElementById('passwordForm').style.display = '';
+  document.getElementById('passwordInput').focus();
+}
+
+async function submitPassword(event) {
+  event.preventDefault();
+  const input = document.getElementById('passwordInput');
+  const error = document.getElementById('passwordError');
+  error.style.display = 'none';
+  showLoading('Prijava...');
+  try {
+    const res = await api('login', { userId: pendingUser, password: input.value });
+    setSession({ userId: res.userId, token: res.token });
+  } catch(e) {
+    hideLoading();
+    error.textContent = e.code ? e.message : 'Nema veze sa serverom. Provjeri internet.';
+    error.style.display = 'block';
+    input.select();
+    return;
+  }
+  input.value = '';
+  await login(session.userId);
 }
 
 async function login(userId) {
   currentUser = userId;
   showLoading('Učitavanje prijevoza...');
   try {
-    await loadTransports(userId === 'main' ? null : userId);
-  } catch(e) {}
+    await Promise.all([loadTrucks(), loadTransports(userId === 'main' ? null : userId)]);
+  } catch(e) {
+    hideLoading();
+    if (!session) return; // prijava je istekla, ekran za prijavu je već otvoren
+    if (confirm('Nema veze sa serverom.\n\nPokušati ponovno?')) return login(userId);
+    currentUser = null;
+    return buildLogin();
+  }
   hideLoading();
 
   document.getElementById('loginScreen').style.display = 'none';
@@ -1217,6 +1306,7 @@ async function login(userId) {
     document.getElementById('filterStatus').style.display = 'none';
     document.getElementById('obracunBar').style.display = 'none';
   }
+  document.getElementById('statsGrid').style.display = '';
 
   // Prikaži pregled odmah s već učitanim podacima
   ['pregled','tankanje','kamioni'].forEach(t => {
@@ -1231,15 +1321,23 @@ async function login(userId) {
   flushPending(true);
 }
 
-function logout() {
+function logout(message) {
+  setSession(null);
   currentUser = null;
+  trucks = [];
+  transports = [];
+  fuels = [];
+  loadAll = false;
+  ['tbody','reportContent','truckManageList'].forEach(id => { document.getElementById(id).innerHTML = ''; });
+  document.querySelectorAll('.modal-overlay').forEach(m => m.classList.remove('open'));
   document.getElementById('appScreen').style.display = 'none';
   document.getElementById('loginScreen').style.display = 'flex';
-  buildLogin();
+  buildLogin(message);
 }
 
 // ─── TABS ───
 async function showTab(name) {
+  const user = currentUser;
   ['pregled','tankanje','kamioni'].forEach(t => {
     document.getElementById('tab-' + t).style.display = t === name ? '' : 'none';
   });
@@ -1249,8 +1347,8 @@ async function showTab(name) {
   });
   // Gornje kartice statistike vrijede samo za prijevoze
   document.getElementById('statsGrid').style.display = name === 'pregled' ? '' : 'none';
-  if (name === 'kamioni') { await refreshData(); renderReport(); await loadTrucks(); renderTruckManage(); }
-  if (name === 'pregled') { await flushPending(true); await refreshData(); updateStats(); renderTable(); renderPendingBar(); }
+  if (name === 'kamioni') { await refreshData(); if (currentUser !== user) return; renderReport(); renderTruckManage(); }
+  if (name === 'pregled') { await flushPending(true); if (currentUser === user) await refreshData(); if (currentUser !== user) return; updateStats(); renderTable(); renderPendingBar(); }
   if (name === 'tankanje') {
     showLoading('Učitavanje tankanja...');
     try { await loadFuel(currentUser === 'main' ? null : currentUser); } catch(e) {}
@@ -2336,6 +2434,7 @@ async function saveTransport() {
     if (!potvrda) return;
   }
 
+  const owner = currentUser;
   closeTransportModal();
   showLoading('Spremanje...');
   try {
@@ -2344,8 +2443,15 @@ async function saveTransport() {
     await loadTransports(currentUser === 'main' ? null : currentUser);
   } catch(e) {
     // Slab signal – zadrži unos na uređaju umjesto da se izgubi
-    queuePending(t);
-    alert('⚠️ Nema veze sa serverom.\n\nUnos je spremljen na uređaj i bit će poslan čim veza proradi.');
+    if (e.code === 'DENIED') {
+      alert('Unos nije spremljen.\n\n' + e.message);
+    } else {
+      queuePending({ ...t, _user: owner });
+      alert(e.code === 'AUTH'
+        ? '⚠️ Prijava je istekla.\n\nUnos je spremljen na uređaj i bit će poslan kad se ponovno prijaviš.'
+        : '⚠️ Nema veze sa serverom.\n\nUnos je spremljen na uređaj i bit će poslan čim veza proradi.');
+      if (!currentUser) return;
+    }
   }
   hideLoading();
   renderTable();
@@ -2356,6 +2462,11 @@ async function saveTransport() {
 // ─── RED ČEKANJA (slab signal) ───
 function getPending() {
   try { return JSON.parse(localStorage.getItem('tp_pending') || '[]'); } catch(e) { return []; }
+}
+
+// Svaki korisnik šalje samo svoje unose, i kad uređaj dijeli više ljudi
+function isMyPending(t) {
+  return t._user ? t._user === currentUser : (currentUser === 'main' || t.truckId === currentUser);
 }
 
 function setPending(arr) {
@@ -2371,7 +2482,7 @@ function queuePending(t) {
 function renderPendingBar() {
   const bar = document.getElementById('pendingBar');
   if (!bar) return;
-  const n = getPending().length;
+  const n = getPending().filter(isMyPending).length;
   if (n === 0) { bar.style.display = 'none'; return; }
   bar.style.display = '';
   document.getElementById('pendingCount').textContent =
@@ -2379,19 +2490,21 @@ function renderPendingBar() {
 }
 
 async function flushPending(silent) {
-  let arr = getPending();
+  const arr = getPending().filter(isMyPending);
   if (arr.length === 0) { renderPendingBar(); return; }
   if (!silent) showLoading('Slanje spremljenih unosa...');
   const ostali = [];
+  let odbijeno = '';
   for (const t of arr) {
     try {
-      const res = await api('saveTransport', { transport: t });
-      if (res && res.error) throw new Error(res.error);
+      await api('saveTransport', { transport: t });
+      setPending(getPending().filter(x => x.id !== t.id));
     } catch(e) {
+      if (!currentUser) return; // prijava istekla, neposlani unosi ostaju na uređaju
+      if (e.code === 'DENIED') odbijeno = e.message;
       ostali.push(t);
     }
   }
-  setPending(ostali);
   try { await loadTransports(currentUser === 'main' ? null : currentUser); } catch(e) {}
   if (!silent) hideLoading();
   renderPendingBar();
@@ -2399,7 +2512,7 @@ async function flushPending(silent) {
   updateStats();
   if (!silent) {
     if (ostali.length === 0) alert('✓ Svi unosi su poslani.');
-    else alert(`Još ${ostali.length} unosa čeka. Pokušaj ponovno kad budeš imao bolju vezu.`);
+    else alert(`Još ${ostali.length} unosa čeka. ` + (odbijeno || 'Pokušaj ponovno kad budeš imao bolju vezu.'));
   }
 }
 
@@ -2866,7 +2979,8 @@ function exportPDF() {
 });
 
 // ─── INIT ───
-buildLogin();
+if (session && session.token) login(session.userId);
+else buildLogin();
 </script>
 </body>
 </html>
