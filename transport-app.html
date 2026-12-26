@@ -993,7 +993,7 @@
     <div class="form-grid">
       <div class="form-row">
         <label class="form-label" id="fuelLitresLabel">Litre</label>
-        <input type="number" id="fFuelLitres" inputmode="decimal" step="0.01" placeholder="npr. 420">
+        <input type="text" id="fFuelLitres" inputmode="decimal" autocomplete="off" placeholder="npr. 420,5">
       </div>
       <div class="form-row">
         <label class="form-label">Kilometraža</label>
@@ -1909,7 +1909,7 @@ function setFuelType(v) {
 
   const jeStanje = t === 'stanje';
   document.getElementById('fuelLitresLabel').textContent = jeStanje ? 'Goriva u rezervoaru (litre)' : 'Litre';
-  document.getElementById('fFuelLitres').placeholder = jeStanje ? 'procjena, npr. 150' : 'npr. 420';
+  document.getElementById('fFuelLitres').placeholder = jeStanje ? 'procjena, npr. 150' : 'npr. 420,5';
   document.getElementById('fuelPlaceRow').style.display = jeStanje ? 'none' : '';
 
   // Stanje se bilježi zadnji dan u mjesecu
@@ -2015,7 +2015,7 @@ async function saveFuel() {
     truckId: document.getElementById('fFuelTruck').value,
     datetime: document.getElementById('fFuelDate').value,
     type: document.getElementById('fFuelType').value,
-    litres: document.getElementById('fFuelLitres').value,
+    litres: document.getElementById('fFuelLitres').value.trim().replace(',', '.'),
     km: document.getElementById('fFuelKm').value,
     place: document.getElementById('fFuelPlace').value,
     driver: document.getElementById('fFuelDriver').value.trim(),
@@ -2024,6 +2024,11 @@ async function saveFuel() {
   const err = document.getElementById('fuelFormError');
   if (!f.datetime || !f.litres) {
     err.textContent = 'Ispuni datum i broj litara.';
+    err.style.display = 'block';
+    return;
+  }
+  if (!/^\d+(\.\d+)?$/.test(f.litres)) {
+    err.textContent = 'Litre upiši kao broj, npr. 28,5.';
     err.style.display = 'block';
     return;
   }
