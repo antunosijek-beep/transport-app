@@ -625,9 +625,15 @@
 <div id="loginScreen">
   <div class="login-logo">
     🚛 Transport<span>Pro</span>
-    <small>Odaberi tko si</small>
+    <small>Prijava</small>
   </div>
-  <div class="login-grid" id="loginGrid"></div>
+  <form id="loginForm" onsubmit="submitLogin(event)" style="width:100%;max-width:320px;display:flex;flex-direction:column;gap:12px">
+    <label for="loginPass" style="color:var(--text2)">Lozinka</label>
+    <input type="password" id="loginPass" autocomplete="current-password" required
+      style="width:100%;padding:12px;font-size:16px;border-radius:8px;border:1px solid var(--border);background:var(--surface,#1a1f2e);color:var(--text)">
+    <div id="loginError" role="alert" style="display:none;color:var(--red)"></div>
+    <button type="submit" class="btn btn-primary" style="justify-content:center;padding:12px">Prijavi se</button>
+  </form>
 </div>
 
 <!-- LOADING OVERLAY -->
@@ -649,7 +655,7 @@
         <span id="headerIcon"></span>
         <span class="who-name" id="headerName"></span>
       </div>
-      <button class="btn-logout" onclick="logout()">↩ Promijeni korisnika</button>
+      <button class="btn-logout" onclick="logout()">↩ Odjavi se</button>
     </div>
   </header>
 
@@ -1055,16 +1061,37 @@ async function api(action, body = {}, timeoutMs) {
   try {
     const res = await fetch(url, {
       method: 'POST',
-      body: JSON.stringify({ action, ...body }),
+      body: JSON.stringify({ ...body, action, token: getSession().token }),
       signal: ctrl.signal,
     });
-    return await res.json();
+    const data = await res.json();
+    if (data && data.auth === false) {
+      logout();
+      throw new Error('Prijavi se ponovno.');
+    }
+    return data;
   } catch (e) {
     if (e.name === 'AbortError') throw new Error('Isteklo vrijeme čekanja – slaba veza.');
     throw e;
   } finally {
     clearTimeout(timer);
   }
+}
+
+// ─── SESIJA ───
+function getSession() {
+  try { return JSON.parse(localStorage.getItem('tp_session')) || {}; } catch(e) { return {}; }
+}
+function setSession(s) {
+  if (s) localStorage.setItem('tp_session', JSON.stringify(s));
+  else localStorage.removeItem('tp_session');
+}
+
+// Cijena kao broj; sve što nije čist broj (npr. datum iz tablice) vraća null
+function cijena(v) {
+  if (typeof v === 'number') return isFinite(v) ? v : null;
+  const s = String(v ?? '').trim().replace(',', '.');
+  return /^\d+(\.\d+)?$/.test(s) ? Number(s) : null;
 }
 
 // ─── STATE ───
@@ -1159,38 +1186,45 @@ function applyFontSize(size) {
 applyFontSize(parseInt(localStorage.getItem('tp_fontsize') || FONT_DEFAULT));
 
 // ─── LOGIN ───
+function showLoginForm() {
+  document.getElementById('loginPass').value = '';
+  document.getElementById('loginScreen').style.display = 'flex';
+}
+
 async function buildLogin() {
-  showLoading('Učitavanje kamiona...');
+  const { token, user } = getSession();
+  if (!token) { showLoginForm(); return; }
+  showLoading('Učitavanje...');
   try {
     await loadTrucks();
   } catch(e) {
-    alert('Greška pri spajanju na bazu. Provjeri internet vezu.');
+    hideLoading();
+    if (getSession().token) alert('Greška pri spajanju na bazu. Provjeri internet vezu.');
+    else return;
   }
   hideLoading();
+  await login(user);
+}
 
-  const grid = document.getElementById('loginGrid');
-  grid.innerHTML = '';
-
-  // Glavni
-  const mainCard = document.createElement('div');
-  mainCard.className = 'login-card main-card';
-  mainCard.innerHTML = `<div class="login-icon">⭐</div><div class="login-name">Glavni</div><div class="login-role">Pregled svega</div>`;
-  mainCard.onclick = () => login('main');
-  grid.appendChild(mainCard);
-
-  // Vozači
-  trucks.forEach(truck => {
-    const p = PALETTE[truck.paletteIdx % PALETTE.length];
-    const card = document.createElement('div');
-    card.className = 'login-card';
-    card.style.borderColor = p.color + '55';
-    card.innerHTML = `
-      <div class="login-icon">🚛</div>
-      <div class="login-name">${truck.name}</div>
-      <div class="login-role">${truck.driver || 'Vozač'}</div>`;
-    card.onclick = () => login(truck.id);
-    grid.appendChild(card);
-  });
+async function submitLogin(event) {
+  event.preventDefault();
+  const err = document.getElementById('loginError');
+  err.style.display = 'none';
+  showLoading('Prijava...');
+  let res;
+  try {
+    res = await api('login', { password: document.getElementById('loginPass').value });
+  } catch(e) {
+    res = { error: 'Nema veze sa serverom.' };
+  }
+  hideLoading();
+  if (!res.token) {
+    err.textContent = res.error || 'Prijava nije uspjela.';
+    err.style.display = 'block';
+    return;
+  }
+  setSession({ token: res.token, user: res.user });
+  await buildLogin();
 }
 
 async function login(userId) {
@@ -1232,10 +1266,9 @@ async function login(userId) {
 }
 
 function logout() {
-  currentUser = null;
-  document.getElementById('appScreen').style.display = 'none';
-  document.getElementById('loginScreen').style.display = 'flex';
-  buildLogin();
+  setSession(null);
+  // Ponovno učitavanje briše sve prikazane podatke prethodnog korisnika
+  location.reload();
 }
 
 // ─── TABS ───
@@ -1298,7 +1331,7 @@ function sortValue(t, key) {
   switch (key) {
     case 'datetime': return toDateInput(t.datetime) || '';
     case 'cars': return parseInt(t.cars) || 0;
-    case 'price': return parseFloat(t.price) || 0;
+    case 'price': return cijena(t.price) || 0;
     case 'povratOpis': return t.povrat === 'da' ? (parseInt(t.povratOpis) || 0) : -1;
     case 'truck': {
       const tr = trucks.find(x => x.id === t.truckId);
@@ -1383,8 +1416,8 @@ function renderObracunSummary(data) {
   const nepregledano = data.filter(t => (t.naplacen || 'ne') === 'ne');
   const auta = data.reduce((s, t) => s + (parseInt(t.cars) || 0), 0);
   const povrat = data.filter(t => t.povrat === 'da').reduce((s, t) => s + (parseInt(t.povratOpis) || 0), 0);
-  const iznos = data.reduce((s, t) => s + (parseFloat(t.price) || 0), 0);
-  const bezCijene = data.filter(t => !t.price).length;
+  const iznos = data.reduce((s, t) => s + (cijena(t.price) || 0), 0);
+  const bezCijene = data.filter(t => cijena(t.price) === null).length;
   el.innerHTML = `
     <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;">
       <span>Prijevoza: <strong style="color:var(--text)">${data.length}</strong></span>
@@ -1529,7 +1562,7 @@ function renderTable() {
       <td>${t.driver||'–'}</td>
       ${isMain ? `<td><span class="badge-truck" style="background:${p.bg};color:${p.color}">${truckName}</span></td>` : ''}
       <td style="text-align:center">${t.povrat === 'da' ? `<span style="color:var(--yellow);font-weight:700">${t.povratOpis || 1}</span>` : '<span style="color:var(--text2)">–</span>'}</td>
-      ${isMain ? `<td class="mono" style="text-align:right;font-weight:700;color:${t.price ? 'var(--green)' : 'var(--text2)'}">${fmtEur(t.price)}</td>` : ''}
+      ${isMain ? `<td class="mono" style="text-align:right;font-weight:700;color:${cijena(t.price) !== null ? 'var(--green)' : t.price ? 'var(--red)' : 'var(--text2)'}">${t.price && cijena(t.price) === null ? '⚠️ provjeri' : fmtEur(t.price)}</td>` : ''}
       ${isMain ? `<td>
         <button onclick="toggleNaplacen(${origIdx})" class="naplacen-btn ${stClass}" title="Klikni za promjenu">
           ${stLabel}
@@ -2031,7 +2064,7 @@ async function openTransportModal(idx = null) {
     setCarPicker(t.cars || '0');
     setPovrat(t.povrat === 'da', t.povratOpis || '1');
     setNaplacen(t.naplacen || 'ne');
-    document.getElementById('fPrice').value = t.price || '';
+    document.getElementById('fPrice').value = cijena(t.price) ?? '';
   } else {
     document.getElementById('fDatetime').value = new Date().toISOString().split('T')[0];
     buildLocationSelects('', '');
@@ -2300,7 +2333,7 @@ async function saveTransport() {
       ? document.getElementById('fNaplacen').value
       : (prev ? (prev.naplacen || 'ne') : 'ne'),
     price: currentUser === 'main'
-      ? document.getElementById('fPrice').value.trim()
+      ? (cijena(document.getElementById('fPrice').value) ?? '')
       : (prev ? (prev.price || '') : ''),
     driver: document.getElementById('fDriver').value.trim(),
     povrat: document.getElementById('povratDa').classList.contains('active') ? 'da' : 'ne',
@@ -2577,9 +2610,10 @@ async function toggleNaplacen(idx) {
   t.naplacen = cur === 'ne' ? 'da' : cur === 'da' ? 'problem' : 'ne';
   showLoading('Spremanje...');
   try {
-    await api('saveTransport', { transport: t });
+    const res = await api('saveTransport', { transport: t });
+    if (res && res.error) throw new Error(res.error);
     await loadTransports(currentUser === 'main' ? null : currentUser);
-  } catch(e) { alert('Greška.'); }
+  } catch(e) { alert('Greška: ' + e.message); }
   hideLoading();
   renderTable();
 }
@@ -2644,7 +2678,7 @@ function renderReport() {
       const auta = tt.reduce((s, t) => s + (parseInt(t.cars)||0), 0);
       const povrat = tt.filter(t => t.povrat === 'da').reduce((s, t) => s + (parseInt(t.povratOpis)||0), 0);
       const naplaceno = tt.filter(t => t.naplacen === 'da').length;
-      const iznos = tt.reduce((s, t) => s + (parseFloat(t.price)||0), 0);
+      const iznos = tt.reduce((s, t) => s + (cijena(t.price)||0), 0);
       const p = PALETTE[(truck.paletteIdx||0) % PALETTE.length];
       return `<div style="display:grid;grid-template-columns:1fr repeat(5,auto);gap:8px 16px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border);">
         <div style="font-weight:600;color:${p.color}">${truck.name}${truck.driver ? ' · <span style="color:var(--text2);font-weight:400">' + truck.driver + '</span>' : ''}</div>
@@ -2662,7 +2696,7 @@ function renderReport() {
     const totAuta = monthTrans.reduce((s,t) => s+(parseInt(t.cars)||0), 0);
     const totPovrat = monthTrans.filter(t=>t.povrat==='da').reduce((s,t) => s+(parseInt(t.povratOpis)||0), 0);
     const totNapl = monthTrans.filter(t=>t.naplacen==='da').length;
-    const totIznos = monthTrans.reduce((s2,t) => s2+(parseFloat(t.price)||0), 0);
+    const totIznos = monthTrans.reduce((s2,t) => s2+(cijena(t.price)||0), 0);
 
     // Razrada po odredištima
     const perDest = {};
@@ -2671,7 +2705,7 @@ function renderReport() {
       if (!perDest[key]) perDest[key] = { voznji: 0, auta: 0, povrat: 0, iznos: 0 };
       perDest[key].voznji += 1;
       perDest[key].auta += parseInt(t.cars) || 0;
-      perDest[key].iznos += parseFloat(t.price) || 0;
+      perDest[key].iznos += cijena(t.price) || 0;
       if (t.povrat === 'da') perDest[key].povrat += parseInt(t.povratOpis) || 0;
     });
     const destRows = Object.entries(perDest)
@@ -2739,7 +2773,7 @@ function exportReportCSV() {
       const auta = tt.reduce((s,t) => s+(parseInt(t.cars)||0), 0);
       const povrat = tt.filter(t=>t.povrat==='da').reduce((s,t) => s+(parseInt(t.povratOpis)||0), 0);
       const napl = tt.filter(t=>t.naplacen==='da').length;
-      const iznos = tt.reduce((s2,t) => s2+(parseFloat(t.price)||0), 0);
+      const iznos = tt.reduce((s2,t) => s2+(cijena(t.price)||0), 0);
       rows.push([mName + ' ' + year, 'Kamion', truck.name, truck.driver||'', tt.length, auta, povrat, napl + '/' + tt.length, iznos.toFixed(2)]);
     });
 
@@ -2750,7 +2784,7 @@ function exportReportCSV() {
       if (!perDest[key]) perDest[key] = { voznji: 0, auta: 0, povrat: 0, iznos: 0 };
       perDest[key].voznji += 1;
       perDest[key].auta += parseInt(t.cars) || 0;
-      perDest[key].iznos += parseFloat(t.price) || 0;
+      perDest[key].iznos += cijena(t.price) || 0;
       if (t.povrat === 'da') perDest[key].povrat += parseInt(t.povratOpis) || 0;
     });
     Object.entries(perDest)
@@ -2842,7 +2876,7 @@ function exportPDF() {
   const razdoblje = (dFrom || dTo) ? `Razdoblje: ${dFrom ? fmt(dFrom) : '...'} – ${dTo ? fmt(dTo) : '...'}` : '';
   const ukAuta = data.reduce((s,t) => s + (parseInt(t.cars)||0), 0);
   const ukPovrat = data.filter(t=>t.povrat==='da').reduce((s,t) => s + (parseInt(t.povratOpis)||0), 0);
-  const ukIznos = data.reduce((s,t) => s + (parseFloat(t.price)||0), 0);
+  const ukIznos = data.reduce((s,t) => s + (cijena(t.price)||0), 0);
   const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Prijevozi</title>
     <style>body{font-family:Arial,sans-serif;font-size:12px;padding:20px}h2{margin-bottom:8px}
     table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:6px 8px;text-align:left}
